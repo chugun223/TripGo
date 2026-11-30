@@ -106,7 +106,9 @@ func shutdown(ctx context.Context, app *container.Container,
 			result = errors.Join(result, fmt.Errorf("shutdown HTTP server: %w", err), app.Server.Close())
 		}
 		log.Info("HTTP server stopped")
-		result = errors.Join(result, app.Shutdown(ctx))
+		if err := app.Shutdown(ctx); err != nil {
+			return errors.Join(result, fmt.Errorf("shutdown application: %w", err))
+		}
 	}
 	if metrics != nil {
 		result = errors.Join(result, metrics(ctx))

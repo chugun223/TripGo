@@ -245,7 +245,10 @@ func (c *Container) Start(ctx context.Context) error {
 }
 
 func (c *Container) Shutdown(ctx context.Context) error {
-	workerErr := c.positions.Shutdown(ctx)
+	if err := c.positions.Shutdown(ctx); err != nil {
+		return fmt.Errorf("shutdown position pool: %w", err)
+	}
+
 	c.closeOnce.Do(func() {
 		go func() {
 			c.push.Close()
@@ -254,10 +257,11 @@ func (c *Container) Shutdown(ctx context.Context) error {
 			close(c.closeDone)
 		}()
 	})
+
 	select {
 	case <-c.closeDone:
-		return errors.Join(workerErr, c.closeErr)
+		return c.closeErr
 	case <-ctx.Done():
-		return errors.Join(workerErr, fmt.Errorf("close application resources: %w", ctx.Err()))
+		return fmt.Errorf("close application resources: %w", ctx.Err())
 	}
 }
