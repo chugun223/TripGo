@@ -2,9 +2,7 @@ package create
 
 import (
 	"errors"
-	"math"
 
-	"github.com/google/uuid"
 	"github.com/oapi-codegen/runtime/types"
 
 	domain "github.com/chugun223/TripGo/internal/domain/trip"
@@ -61,42 +59,14 @@ func (r createTripRequest) toTripData() (api.TripData, error) {
 }
 
 func validateTripData(body api.TripData) error {
-	if body.UserId == uuid.Nil {
-		return errors.New("user_id должен быть ненулевым UUID")
-	}
-
-	if body.DriverId == uuid.Nil {
-		return errors.New("driver_id должен быть ненулевым UUID")
-	}
-
-	if body.Price < 0 {
-		return errors.New("price не может быть отрицательным")
-	}
-
-	if !validCoordinates(body.StartPoint) {
-		return errors.New("start_point содержит некорректные координаты")
-	}
-
-	if !validCoordinates(body.EndPoint) {
-		return errors.New("end_point содержит некорректные координаты")
-	}
-
-	return nil
-}
-
-func validCoordinates(point api.Coordinates) bool {
-	if math.IsNaN(point.Latitude) || math.IsInf(point.Latitude, 0) {
-		return false
-	}
-
-	if math.IsNaN(point.Longitude) || math.IsInf(point.Longitude, 0) {
-		return false
-	}
-
-	return point.Latitude >= -90 &&
-		point.Latitude <= 90 &&
-		point.Longitude >= -180 &&
-		point.Longitude <= 180
+	input := toInput(body)
+	return domain.ValidateNewTrip(
+		input.UserID,
+		input.DriverID,
+		input.StartPoint,
+		input.EndPoint,
+		input.Price,
+	)
 }
 
 func toInput(body api.TripData) model.CreateTripInput {

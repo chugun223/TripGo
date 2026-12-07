@@ -1,80 +1,56 @@
 package push
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"fmt"
-	"io"
-	"net"
-	"net/http"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 
-	"github.com/chugun223/TripGo/internal/generated/pushapi"
+	pushv1 "github.com/chugun223/TripGo/internal/generated/pushv1"
+	"github.com/chugun223/TripGo/internal/grpc/interceptor"
+	"github.com/chugun223/TripGo/internal/infra/telemetry"
 )
 
 type Gateway struct {
-	baseURL   string
-	client    *http.Client
-	transport *http.Transport
+	conn    *grpc.ClientConn
+	client  pushv1.PushServiceClient
+	timeout time.Duration
 }
 
-type StatusError struct {
-	Code int
-}
-
-func (e *StatusError) Error() string {
-	return fmt.Sprintf("push service returned HTTP %d", e.Code)
-}
-
-func New(baseURL string, timeout time.Duration) *Gateway {
-	transport := &http.Transport{
-		Proxy:               http.ProxyFromEnvironment,
-		DialContext:         (&net.Dialer{Timeout: timeout, KeepAlive: timeout}).DialContext,
-		TLSHandshakeTimeout: timeout, ResponseHeaderTimeout: timeout, IdleConnTimeout: timeout,
-		MaxIdleConns: 100, MaxIdleConnsPerHost: 16,
+func New(addr string, timeout time.Duration, metrics *telemetry.RPCMetrics) (*Gateway, error) {
+	conn, err := grpc.NewClient(
+		addr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithChainUnaryInterceptor(interceptor.UnaryClient(metrics)),
+	)
+	if err != nil {
+		return nil, err
 	}
+
 	return &Gateway{
-		baseURL: strings.TrimRight(baseURL, "/"), transport: transport,
-		client: &http.Client{
-			Timeout: timeout, Transport: otelhttp.NewTransport(transport),
-			CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
-		},
-	}
+		conn:    conn,
+		client:  pushv1.NewPushServiceClient(conn),
+		timeout: timeout,
+	}, nil
 }
 
 func (g *Gateway) RequestPosition(ctx context.Context, driverID, tripID uuid.UUID) error {
-	data := map[string]string{"trip_id": tripID.String()}
-	body := pushapi.SendPushJSONRequestBody{
-		RequestId: uuid.NewString(), RecipientId: driverID, Kind: pushapi.REQUESTPOSITION, Data: &data,
-	}
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return fmt.Errorf("encode position push request: %w", err)
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, g.baseURL+"/api/v1/push", bytes.NewReader(payload))
-	if err != nil {
-		return fmt.Errorf("build position push request: %w", err)
-	}
-	request.Header.Set("Content-Type", "application/json")
-	response, err := g.client.Do(request)
-	if err != nil {
-		return fmt.Errorf("send position push request: %w", err)
-	}
-	defer response.Body.Close()
+	ctx, cancel := context.WithTimeout(ctx, g.timeout)
+	defer cancel()
 
-	_, readErr := io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
-	if response.StatusCode != http.StatusAccepted {
-		return &StatusError{Code: response.StatusCode}
-	}
-	if readErr != nil {
-		return fmt.Errorf("read position push response: %w", readErr)
-	}
-	return nil
+	_, err := g.client.SendPush(ctx, &pushv1.SendPushRequest{
+		RequestId:   uuid.NewString(),
+		RecipientId: driverID.String(),
+		Kind:        pushv1.PushKind_PUSH_KIND_REQUEST_POSITION,
+		Data:        map[string]string{"trip_id": tripID.String()},
+	})
+	return err
 }
 
-func (g *Gateway) Close() { g.transport.CloseIdleConnections() }
+func (g *Gateway) Close() {
+	if g.conn != nil {
+		_ = g.conn.Close()
+	}
+}
