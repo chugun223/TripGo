@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	"github.com/joho/godotenv"
@@ -44,16 +45,12 @@ func run() (runErr error) {
 		runErr = errors.Join(runErr, shutdown(shutdownCtx, app, shutdownMetrics, shutdownTracing, log))
 	}()
 
-	shutdownTracing, err = telemetry.InitTracing(
-		context.Background(),
-	)
+	shutdownTracing, err = telemetry.InitTracing(context.Background())
 	if err != nil {
 		return fmt.Errorf("initialize tracing: %w", err)
 	}
 
-	shutdownMetrics, err = telemetry.InitMetrics(
-		context.Background(),
-	)
+	shutdownMetrics, err = telemetry.InitMetrics(context.Background())
 	if err != nil {
 		return fmt.Errorf("initialize metrics: %w", err)
 	}
@@ -71,18 +68,19 @@ func run() (runErr error) {
 	}
 
 	if err := app.Start(context.WithoutCancel(ctx)); err != nil {
-		return fmt.Errorf("start position workers: %w", err)
+		return fmt.Errorf("start background components: %w", err)
 	}
 
-	log.Info(
-		"starting HTTP server",
-		"address", cfg.HTTP.Addr,
-	)
+	log.Info("starting HTTP server", "address", cfg.HTTP.Addr)
 
 	serverErrors := make(chan error, 1)
+	grpcErrors := make(chan error, 1)
 
 	go func() {
 		serverErrors <- app.Server.ListenAndServe()
+	}()
+	go func() {
+		grpcErrors <- app.GRPC.Serve()
 	}()
 
 	select {
@@ -91,23 +89,51 @@ func run() (runErr error) {
 			return nil
 		}
 		return fmt.Errorf("HTTP server failed: %w", err)
+	case err := <-grpcErrors:
+		if err == nil {
+			return nil
+		}
+		return fmt.Errorf("gRPC server failed: %w", err)
 	case <-ctx.Done():
 		log.Info("shutdown signal received")
 		return nil
 	}
 }
 
-func shutdown(ctx context.Context, app *container.Container,
-	metrics, tracing func(context.Context) error, log *slog.Logger,
+func shutdown(
+	ctx context.Context,
+	app *container.Container,
+	metrics, tracing func(context.Context) error,
+	log *slog.Logger,
 ) error {
 	var result error
 	if app != nil {
-		if err := app.Server.Shutdown(ctx); err != nil {
-			result = errors.Join(result, fmt.Errorf("shutdown HTTP server: %w", err), app.Server.Close())
+		app.CloseStreams()
+
+		serverErrors := make(chan error, 2)
+		var servers sync.WaitGroup
+		servers.Add(2)
+		go func() {
+			defer servers.Done()
+			if err := app.Server.Shutdown(ctx); err != nil {
+				serverErrors <- errors.Join(fmt.Errorf("shutdown HTTP server: %w", err), app.Server.Close())
+			}
+		}()
+		go func() {
+			defer servers.Done()
+			if err := app.GRPC.Shutdown(ctx); err != nil {
+				serverErrors <- fmt.Errorf("shutdown gRPC server: %w", err)
+			}
+		}()
+		servers.Wait()
+		close(serverErrors)
+		for err := range serverErrors {
+			result = errors.Join(result, err)
 		}
-		log.Info("HTTP server stopped")
+		log.Info("HTTP and gRPC servers stopped")
+
 		if err := app.Shutdown(ctx); err != nil {
-			return errors.Join(result, fmt.Errorf("shutdown application: %w", err))
+			result = errors.Join(result, fmt.Errorf("shutdown application: %w", err))
 		}
 	}
 	if metrics != nil {

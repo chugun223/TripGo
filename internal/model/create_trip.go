@@ -13,3 +13,8 @@ type CreateTripInput struct {
 	EndPoint   trip.Coordinates
 	Price      int64
 }
+
+type CreateTripCommandInput struct {
+	CommandID uuid.UUID
+	Trip      CreateTripInput
+}

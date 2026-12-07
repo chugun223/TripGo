@@ -2,7 +2,7 @@ package config
 
 import (
 	"fmt"
-	"net/url"
+	"net"
 	"time"
 )
 
@@ -15,7 +15,7 @@ type PositionsConfig struct {
 }
 
 type PushConfig struct {
-	HTTPURL        string
+	GRPCAddr       string
 	RequestTimeout time.Duration
 }
 
@@ -51,13 +51,12 @@ func loadPositions() (PositionsConfig, PushConfig, error) {
 	if err != nil {
 		return positions, push, err
 	}
-	push.HTTPURL, err = getRequiredEnv("PUSH_HTTP_URL")
+	push.GRPCAddr, err = getRequiredEnv("PUSH_GRPC_ADDR")
 	if err != nil {
 		return positions, push, err
 	}
-	parsed, err := url.Parse(push.HTTPURL)
-	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return positions, push, fmt.Errorf("PUSH_HTTP_URL must be an absolute HTTP or HTTPS URL")
+	if _, _, err := net.SplitHostPort(push.GRPCAddr); err != nil {
+		return positions, push, fmt.Errorf("PUSH_GRPC_ADDR must be host:port: %w", err)
 	}
 
 	return positions, push, nil

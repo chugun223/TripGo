@@ -32,6 +32,16 @@ func (u *Usecase) Execute(
 	ctx context.Context,
 	input model.CreateTripInput,
 ) (trip.Trip, error) {
+	if err := trip.ValidateNewTrip(
+		input.UserID,
+		input.DriverID,
+		input.StartPoint,
+		input.EndPoint,
+		input.Price,
+	); err != nil {
+		return trip.Trip{}, err
+	}
+
 	newTrip := trip.Trip{
 		ID:         uuid.New(),
 		UserID:     input.UserID,

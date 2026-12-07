@@ -9,11 +9,13 @@ import (
 
 type Config struct {
 	HTTP            HTTPConfig
+	GRPC            GRPCConfig
 	Log             LogConfig
 	ShutdownTimeout time.Duration
 	Database        DatabaseConfig
 	Positions       PositionsConfig
 	Push            PushConfig
+	Kafka           KafkaConfig
 }
 
 type HTTPConfig struct {
@@ -22,6 +24,10 @@ type HTTPConfig struct {
 	ReadHeaderTimeout time.Duration
 	WriteTimeout      time.Duration
 	IdleTimeout       time.Duration
+}
+
+type GRPCConfig struct {
+	Addr string
 }
 
 type LogConfig struct {
@@ -74,8 +80,41 @@ func getRequiredDuration(name string) (time.Duration, error) {
 	return result, nil
 }
 
+func getOptionalDuration(name string, fallback time.Duration) (time.Duration, error) {
+	value := os.Getenv(name)
+	if value == "" {
+		return fallback, nil
+	}
+
+	result, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s: %w", name, err)
+	}
+
+	return result, nil
+}
+
+func getOptionalInt32(name string, fallback int32) (int32, error) {
+	value := os.Getenv(name)
+	if value == "" {
+		return fallback, nil
+	}
+
+	result, err := strconv.ParseInt(value, 10, 32)
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s: %w", name, err)
+	}
+
+	return int32(result), nil
+}
+
 func Load() (Config, error) {
 	httpAddr, err := getRequiredEnv("HTTP_ADDR")
+	if err != nil {
+		return Config{}, err
+	}
+
+	grpcAddr, err := getRequiredEnv("GRPC_ADDR")
 	if err != nil {
 		return Config{}, err
 	}
@@ -145,6 +184,11 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	kafka, err := loadKafka()
+	if err != nil {
+		return Config{}, err
+	}
+
 	config := Config{
 		HTTP: HTTPConfig{
 			Addr:              httpAddr,
@@ -153,12 +197,16 @@ func Load() (Config, error) {
 			WriteTimeout:      writeTimeout,
 			IdleTimeout:       idleTimeout,
 		},
+		GRPC: GRPCConfig{
+			Addr: grpcAddr,
+		},
 		Log: LogConfig{
 			Level: logLevel,
 		},
 		ShutdownTimeout: shutdownTimeout,
 		Positions:       positions,
 		Push:            push,
+		Kafka:           kafka,
 		Database: DatabaseConfig{
 			URL:             databaseURL,
 			MaxConns:        maxConns,

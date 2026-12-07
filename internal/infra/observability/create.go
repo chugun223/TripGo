@@ -35,7 +35,8 @@ func (o *Create) Execute(
 ) (trip.Trip, error) {
 	result, err := o.next.Execute(ctx, input)
 	if err != nil {
-		if !errors.Is(err, trip.ErrDriverBusy) {
+		var validation *trip.ValidationError
+		if !errors.Is(err, trip.ErrDriverBusy) && !errors.As(err, &validation) {
 			logger.WithTrace(ctx, o.log).ErrorContext(
 				ctx,
 				"failed to create trip",

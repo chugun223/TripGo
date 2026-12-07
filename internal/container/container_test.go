@@ -84,12 +84,17 @@ func TestShutdownWaitsForPositionPoolBeforeClosingResources(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(dbPool.Close)
 
+	rpcMetrics, err := telemetry.NewRPCMetrics()
+	require.NoError(t, err)
+	pushGateway, err := push.New("127.0.0.1:1", time.Second, rpcMetrics)
+	require.NoError(t, err)
+
 	ctr := &Container{
 		dbPool:          dbPool,
 		tripMetrics:     &telemetry.TripMetrics{},
 		positionMetrics: metrics,
 		positions:       pool,
-		push:            push.New("http://127.0.0.1:1", time.Second),
+		push:            pushGateway,
 		closeDone:       make(chan struct{}),
 	}
 	t.Cleanup(func() {
